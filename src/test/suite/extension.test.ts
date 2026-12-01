@@ -14,16 +14,19 @@ require('dotenv').config({ path: '.env.local' });
 suite('extension test suite', () => {
 
   suite('blank jwt test suite', () => {
-    test('renders an invalid session modal only once', async () => {
+    test('does not show a session warning when signed out', async () => {
+      const previousJwt = getItem('jwt');
       const showInformationMessageStub = sinon.stub(vscode.window, 'showInformationMessage');
-      for (let i = 0; i < 3; i++) {
-        await appGet('/api/v1/user/session_summary');
+      try {
+        setItem('jwt', null);
+        for (let i = 0; i < 3; i++) {
+          assert.strictEqual(await appGet('/api/v1/user/session_summary'), undefined);
+        }
+        sinon.assert.notCalled(showInformationMessageStub);
+      } finally {
+        setItem('jwt', previousJwt);
+        showInformationMessageStub.restore();
       }
-      sinon.assert.calledOnceWithMatch(
-        showInformationMessageStub,
-        "We couldn't verify your session. Please log in again to continue using Code Time features"
-      );
-      showInformationMessageStub.restore();
     });
   });
 

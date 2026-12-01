@@ -119,6 +119,15 @@ async function guessDefaultBranchForRemote(projectDir: string, remoteName: strin
   return assumedDefault?.trim();
 }
 
+// Snapshot all existing history, including local commits that have not been pushed yet.
+export function getGitTrackingBaseline(projectDir: string): string[] {
+  if (!projectDir || !isGitProject(projectDir)) return [];
+
+  const refs: string[] = execCmd("git for-each-ref --format='%(objectname)'", projectDir, true);
+  const head: string[] = execCmd('git rev-parse --verify HEAD', projectDir, true);
+  return [...new Set([...refs, ...head])].filter(ref => /^[a-f0-9]{40,64}$/.test(ref));
+}
+
 export async function getLatestCommitForBranch(projectDir: string, branch: string): Promise<string> {
   const cmd = `git rev-parse ${branch}`;
 
@@ -183,16 +192,20 @@ export async function authors(projectDir: string): Promise<string[]> {
   return uniqueAuthors;
 }
 
-export async function getCommitsForAuthors(projectDir: string, branch: string, startRef: string, authors: string[]) {
+export async function getCommitsForAuthors(projectDir: string, branch: string, startRef: string, authors: string[], excludedRefs: string[] = []) {
   if (!projectDir || !isGitProject(projectDir)) {
     return [];
   }
 
   // If there is no startRef, then only pull 2 weeks of history
-  const range = startRef !== '' ? `${startRef}..HEAD` : `HEAD --since="2 weeks ago"`;
-  let cmd = `git log ${branch} ${range} --no-merges --pretty=format:"%aI =.= %H"`;
+  const range = startRef !== '' ? `${startRef}..${branch}` : `${branch} --since="2 weeks ago"`;
+  let cmd = `git log ${range} --no-merges --pretty=format:"%aI =.= %H"`;
   for (const author of authors) {
     cmd += ` --author="${author}"`;
+  }
+
+  if (excludedRefs.length) {
+    cmd += ` --not ${excludedRefs.join(' ')}`;
   }
 
   const resultList = execCmd(cmd, projectDir, true);
