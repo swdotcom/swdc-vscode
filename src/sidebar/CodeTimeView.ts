@@ -11,7 +11,7 @@ import {
   WebviewViewResolveContext,
 } from 'vscode';
 import { appGet, getResponseStatus, isResponseOk } from '../http/HttpClient';
-import { getAuthenticationErrorHtml } from '../local/invalidSessionError';
+import { getAuthenticationErrorHtml, getSignedOutWelcomeHtml } from '../local/invalidSessionError';
 import { getBooleanItem, getItem } from '../Util';
 import { isStatusBarTextVisible } from '../managers/StatusBarManager';
 import { getDashboardErrorHtml } from '../local/dashboardError';
@@ -76,11 +76,7 @@ export class CodeTimeView implements Disposable, WebviewViewProvider {
         }
       }
     });
-    if (!getItem('jwt')) {
-      this._webview.webview.html = await getAuthenticationErrorHtml();
-    } else {
-      this._webview.webview.html = await this.getHtml();
-    }
+    this._webview.webview.html = await this.getHtml();
   }
 
   dispose() {
@@ -100,6 +96,10 @@ export class CodeTimeView implements Disposable, WebviewViewProvider {
   }
 
   private async getHtml(): Promise<string> {
+    if (!getItem('jwt')) {
+      return await getSignedOutWelcomeHtml();
+    }
+
     const params = {
       showing_statusbar: isStatusBarTextVisible(),
       skip_slack_connect: !!getBooleanItem('vscode_CtskipSlackConnect'),
@@ -110,7 +110,9 @@ export class CodeTimeView implements Disposable, WebviewViewProvider {
     }
 
     let status = getResponseStatus(resp);
-    if (status === 401 || (!status && !getItem('jwt'))) {
+    if (!status && !getItem('jwt')) {
+      return await getSignedOutWelcomeHtml();
+    } else if (status === 401) {
       return await getAuthenticationErrorHtml();
     } else if (status === 404) {
       // this means the user is does not have a valid internet connection
