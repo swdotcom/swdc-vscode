@@ -234,6 +234,11 @@ export function createCommands(
       if (user?.registered) {
         // clear the storage so tracking stops until the user signs in again
         storageManager.clearStorage();
+        // remove the auth session so the next startup doesn't restore the JWT
+        const session = await authentication.getSession(AUTH_TYPE, [], { createIfNone: false });
+        if (session) {
+          await getAuthInstance().removeSession(session.id);
+        }
 
         // update the login status
         showInformationMessage(`Successfully logged out of your Code Time account`);
