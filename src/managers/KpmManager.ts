@@ -47,40 +47,35 @@ export class KpmManager {
   }
 
   private async _onCommitHandler(event: Uri) {
-    const preferences: any = await getUserPreferences();
-    if (preferences?.disableGitData) return;
+    try {
+      const preferences: any = await getUserPreferences();
+      if (preferences?.disableGitData) return;
 
-    // Branches with naming style of "feature/fix_the_thing" will fire an
-    // event when the /feature directory is created. Check if file.
-    const stat = fs.statSync(event.path);
-    if (!stat?.isFile()) return;
+      // Ref files may disappear between the watcher event and this read.
+      const stat = await fs.promises.stat(event.path);
+      if (!stat.isFile()) return;
+      const fsPath = event.path.split('/.git/')[0].trim();
+      if (!fsPath) return;
+      const folder = {uri: {fsPath}, name: fsPath.split('/').pop()};
 
-    const fsPath = event.path.split('/.git/')[0].trim()
-    if (!fsPath) return;
-
-    const folder = {
-      uri: { fsPath },
-      name: fsPath.split('/').pop()
-    }
-
-    if (event.path.includes('/.git/refs/heads/')) {
-      // /.git/refs/heads/<branch_name>
-      const branch = event.path.split('.git/')[1];
-      let commit;
-      try {
-        commit = fs.readFileSync(event.path, 'utf8').trimEnd();
-      } catch (err: any) {
-        logIt(`Error reading ${event.path}: ${err.message}`);
+      if (event.path.includes('/.git/refs/heads/')) {
+        const branch = event.path.split('.git/')[1];
+        const commit = (await fs.promises.readFile(event.path, 'utf8')).trimEnd();
+        await this.tracker.trackGitLocalEvent('local_commit', branch, commit, folder);
+      } else if (event.path.includes('/.git/refs/remotes/')) {
+        await this.tracker.trackGitRemoteEvent(event, folder);
       }
-      this.tracker.trackGitLocalEvent('local_commit', branch, commit, folder);
-    } else if (event.path.includes('/.git/refs/remotes/')) {
-      // /.git/refs/remotes/<branch_name>
-      this.tracker.trackGitRemoteEvent(event, folder);
+    } catch (err: any) {
+      if (err.code !== 'ENOENT') logIt(`Unable to process Git ref: ${err.message}`);
     }
   }
 
   private async _onBranchDeleteHandler(event: Uri) {
-    this.tracker.trackGitDeleteEvent(event);
+    try {
+      await this.tracker.trackGitDeleteEvent(event);
+    } catch (err: any) {
+      logIt(`Unable to process deleted Git ref: ${err.message}`);
+    }
   }
 
   public dispose() {

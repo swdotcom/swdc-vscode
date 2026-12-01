@@ -4,7 +4,6 @@
 // Import the module and reference it with the alias vscode in your code below
 import {window, ExtensionContext, commands, authentication} from 'vscode';
 import {getUser, initializeAuthProvider} from './DataController';
-import {onboardInit} from './user/OnboardManager';
 import {
   getVersion,
   logIt,
@@ -14,7 +13,6 @@ import {
   getWorkspaceName,
   isPrimaryWindow,
   displayReadme,
-  getRandomNumberWithinRange,
   getBooleanItem
 } from './Util';
 import {createCommands} from './command-helper';
@@ -88,21 +86,12 @@ export async function activate(ctx: ExtensionContext) {
   } else if (jwt) {
     const user = await getUser(jwt);
     if (user?.registered) {
+      setItem('name', user.email);
       authProvider.updateSession(jwt, user);
     }
   }
 
-  if (jwt) {
-    intializePlugin(ctx);
-  } else if (window.state.focused) {
-    onboardInit(ctx, intializePlugin /*successFunction*/);
-  } else {
-    // 5 to 10 second delay
-    const secondDelay = getRandomNumberWithinRange(6, 10);
-    setTimeout(() => {
-      onboardInit(ctx, intializePlugin /*successFunction*/);
-    }, 1000 * secondDelay);
-  }
+  await intializePlugin(ctx);
 }
 
 export async function intializePlugin(ctx: ExtensionContext) {
@@ -119,7 +108,8 @@ export async function intializePlugin(ctx: ExtensionContext) {
   await tracker.init();
 
   // initialize user and preferences
-  if (!user) user = await getUser();
+  // skip the lookup when signed out so the sign-in prompt doesn't block setup
+  if (!user && getItem('jwt')) user = await getUser();
 
   // show the sidebar if this is the 1st
   if (!getBooleanItem('vscode_CtInit')) {

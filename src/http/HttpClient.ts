@@ -1,6 +1,6 @@
 import axios from 'axios';
-import { commands, version, window } from 'vscode';
-import { app_url, ONE_MIN_MILLIS } from '../Constants';
+import { version, window } from 'vscode';
+import { app_url } from '../Constants';
 import {
   logIt,
   getPluginId,
@@ -9,8 +9,7 @@ import {
   getOs,
   getPluginUuid,
   getItem,
-  setItem,
-  isPrimaryWindow
+  setItem
 } from '../Util';
 
 // build the axios client
@@ -28,8 +27,6 @@ const appApi: any = axios.create({
     'X-SWDC-Plugin-Editor-Version': version
   }
 });
-
-let invalidSessionNotified: boolean = false;
 
 // Evaluate these headers on every request since these values can change
 async function dynamicHeaders(override_token?: string) {
@@ -54,15 +51,8 @@ async function dynamicHeaders(override_token?: string) {
 
 export async function appGet(api: string, queryParams: any = {}, token_override: any = '') {
   const headers = await dynamicHeaders(token_override);
-  if (!headers['Authorization'] && isPrimaryWindow()) {
-    const currentTime = Date.now();
-    const lastTimeInvalidSessionNotified = Number(getItem('lastTimeInvalidSessionNotified') || 0);
-    if (!invalidSessionNotified && (currentTime - lastTimeInvalidSessionNotified > ONE_MIN_MILLIS * 60 * 24)) {
-      logIt(`No authorization token found for GET ${api}. Please ensure you are logged in.`);
-      invalidSessionNotified = true;
-      setItem('lastTimeInvalidSessionNotified', currentTime);
-      await invalidSessionPrompt();
-    }
+  // Signed-out users can open Code Time without a session warning.
+  if (!headers['Authorization']) {
     return;
   }
   return await appApi.get(api, { params: queryParams, headers: headers }).then((resp: any) => {
@@ -134,16 +124,6 @@ export function getResponseStatus(resp: any) {
     status = 404;
   }
   return status;
-}
-
-async function invalidSessionPrompt() {
-  const selection = await window.showInformationMessage(
-    "We couldn't verify your session. Please log in again to continue using Code Time features",
-    ...['Login']
-  );
-  if (selection === 'Login') {
-    commands.executeCommand('codetime.login');
-  }
 }
 
 async function getAuthorization() {

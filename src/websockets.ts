@@ -42,6 +42,11 @@ export function initializeWebsockets() {
     ws.close(1000, 're-initializing websocket');
   }
 
+  alive = false;
+  ws = undefined;
+  clearLivenessPingTimeout();
+  if (!getItem('jwt')?.trim() || !getItem('name')) return;
+
   const options = {
     headers: {
       Authorization: getItem('jwt'),
@@ -134,6 +139,10 @@ export function initializeWebsockets() {
 
 function retryConnection() {
   alive = false;
+  if (!getItem('jwt')?.trim() || !getItem('name')) {
+    disposeWebsocketTimeouts();
+    return;
+  }
   if (!retryTimeout) {
 
     // clear this client side liveness timeout

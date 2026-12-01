@@ -1,7 +1,7 @@
 import {DiffNumStats} from '../model/models';
 import {isGitProject, noSpacesProjectDir} from '../Util';
 import {CacheManager} from '../cache/CacheManager';
-import {execCmd} from '../managers/ExecManager';
+import {runGit} from './GitCommand';
 
 const ONE_HOUR_IN_SEC = 60 * 60;
 const ONE_DAY_IN_SEC = ONE_HOUR_IN_SEC * 24;
@@ -45,15 +45,15 @@ export async function getDefaultBranchFromRemoteBranch(projectDir: string, remot
 
   defaultBranchFromRemoteBranch = '';
 
-  const remotes = execCmd('git remote', projectDir, true) || [];
+  const remotes = await runGit(['remote'], projectDir) || [];
   const remoteName = remotes.sort((a: any, b: any) => b.length - a.length).find((r: any) => remoteBranch.includes(r));
 
   if (remoteName) {
     // Check if the remote has a HEAD symbolic-ref defined
-    const headBranchList = execCmd(`git symbolic-ref refs/remotes/${remoteName}/HEAD`, projectDir, true);
-    if (headBranchList.length) {
+    const headBranchList = await runGit(['symbolic-ref', `refs/remotes/${remoteName}/HEAD`], projectDir);
+    if (headBranchList?.length) {
       // Make sure it's not a broken HEAD ref
-      const verify = execCmd(`git show-ref --verify '${headBranchList[0]}'`, projectDir, true);
+      const verify = await runGit(['show-ref', '--verify', headBranchList[0]], projectDir);
 
       if (verify?.length) {
         defaultBranchFromRemoteBranch = headBranchList[0];
@@ -70,7 +70,7 @@ export async function getDefaultBranchFromRemoteBranch(projectDir: string, remot
 
   if (!defaultBranchFromRemoteBranch) {
     // Check if any HEAD branch is defined on any remote
-    const remoteBranchesResult = execCmd("git branch -r -l '*/HEAD'", projectDir, true);
+    const remoteBranchesResult = await runGit(['branch', '-r', '-l', '*/HEAD'], projectDir);
     if (remoteBranchesResult?.length) {
       // ['origin/HEAD - origin/main']
       const remoteBranches = remoteBranchesResult[0].split(' ');
@@ -106,7 +106,7 @@ export async function getDefaultBranchFromRemoteBranch(projectDir: string, remot
 
 async function guessDefaultBranchForRemote(projectDir: string, remoteName: string): Promise<string | undefined> {
   // Get list of branches for the remote
-  const remoteBranchesList = execCmd(`git branch -r -l '${remoteName}/*'`, projectDir, true) || [];
+  const remoteBranchesList = await runGit(['branch', '-r', '-l', `${remoteName}/*`], projectDir) || [];
   const possibleDefaultBranchNames = ['main', 'master'];
   let assumedDefault;
 
@@ -119,19 +119,30 @@ async function guessDefaultBranchForRemote(projectDir: string, remoteName: strin
   return assumedDefault?.trim();
 }
 
-export async function getLatestCommitForBranch(projectDir: string, branch: string): Promise<string> {
-  const cmd = `git rev-parse ${branch}`;
+// Snapshot all existing history, including local commits that have not been pushed yet.
+export async function getGitTrackingBaseline(projectDir: string): Promise<string[] | null> {
+  if (!projectDir || !isGitProject(projectDir)) return [];
 
+  const [refs, head] = await Promise.all([
+    runGit(['for-each-ref', '--format=%(objectname)'], projectDir),
+    runGit(['rev-parse', '--verify', 'HEAD'], projectDir),
+  ]);
+  // Fail closed if the snapshot is incomplete. An empty repository has no HEAD yet.
+  if (!refs || (!head && refs.length)) return null;
+  return [...new Set([...refs, ...(head || [])])].filter(ref => /^[a-f0-9]{40,64}$/.test(ref));
+}
+
+export async function getLatestCommitForBranch(projectDir: string, branch: string): Promise<string> {
   if (!projectDir || !isGitProject(projectDir)) {
     return '';
   }
 
-  const resultList = execCmd(cmd, projectDir, true);
+  const resultList = await runGit(['rev-parse', '--verify', branch], projectDir);
   return resultList?.length ? resultList[0] : '';
 }
 
 export async function commitAlreadyOnRemote(projectDir: string, commit: string): Promise<boolean> {
-  const resultList = execCmd(`git branch -r --contains ${commit}`, projectDir, true);
+  const resultList = await runGit(['branch', '-r', '--contains', commit], projectDir);
 
   // If results returned, then that means the commit exists on
   // at least 1 remote branch, so return true.
@@ -139,17 +150,17 @@ export async function commitAlreadyOnRemote(projectDir: string, commit: string):
 }
 
 export async function isMergeCommit(projectDir: string, commit: string): Promise<boolean> {
-  const resultList = execCmd(`git rev-list --parents -n 1 ${commit}`, projectDir, true);
+  const resultList = await runGit(['rev-list', '--parents', '-n', '1', commit], projectDir);
 
   const parents = resultList?.[0]?.split(' ');
 
   // If more than 2 commit SHA's are returned, then it
   // has multiple parents and is therefore a merge commit.
-  return parents?.length > 2 ? true : false;
+  return (parents?.length || 0) > 2;
 }
 
 export async function getInfoForCommit(projectDir: string, commit: string) {
-  const resultList = execCmd(`git show -s --pretty=format:%aI ${commit}`, projectDir, true);
+  const resultList = await runGit(['show', '-s', '--pretty=format:%aI', commit], projectDir);
 
   return {authoredTimestamp: resultList?.length ? resultList[0] : ''};
 }
@@ -166,7 +177,7 @@ export async function authors(projectDir: string): Promise<string[]> {
   if (authors) {
     return authors;
   }
-  const configUsers = execCmd(`git config --get-regex "^user\\."`, projectDir, true);
+  const configUsers = await runGit(['config', '--get-regex', '^user\\.'], projectDir);
 
   authors = configUsers?.length
     ? configUsers.map((configUser: any) => {
@@ -183,19 +194,19 @@ export async function authors(projectDir: string): Promise<string[]> {
   return uniqueAuthors;
 }
 
-export async function getCommitsForAuthors(projectDir: string, branch: string, startRef: string, authors: string[]) {
+export async function getCommitsForAuthors(projectDir: string, branch: string, startRef: string, authors: string[], excludedRefs: string[] = []) {
   if (!projectDir || !isGitProject(projectDir)) {
     return [];
   }
 
-  // If there is no startRef, then only pull 2 weeks of history
-  const range = startRef !== '' ? `${startRef}..HEAD` : `HEAD --since="2 weeks ago"`;
-  let cmd = `git log ${branch} ${range} --no-merges --pretty=format:"%aI =.= %H"`;
-  for (const author of authors) {
-    cmd += ` --author="${author}"`;
-  }
-
-  const resultList = execCmd(cmd, projectDir, true);
+  const range = startRef !== '' ? `${startRef}..${branch}` : branch;
+  const args = ['log', range, '--no-merges', '--pretty=format:%aI =.= %H'];
+  if (!startRef) args.push('--since=2 weeks ago');
+  for (const author of authors) args.push(`--author=${author}`);
+  // Use stdin for exclusions so repositories with many refs do not exceed OS argument limits.
+  if (excludedRefs.length) args.push('--stdin');
+  const exclusions = excludedRefs.map(ref => `^${ref}\n`).join('');
+  const resultList = await runGit(args, projectDir, exclusions);
 
   if (resultList?.length) {
     return resultList.map((result: string) => {
@@ -211,8 +222,7 @@ export async function getChangesForCommit(projectDir: string, commit: string): P
     return [];
   }
 
-  const cmd = `git diff --numstat ${commit}~ ${commit}`;
-  const resultList = execCmd(cmd, projectDir, true);
+  const resultList = await runGit(['diff', '--numstat', `${commit}~`, commit], projectDir);
 
   if (resultList?.length) {
     // just look for the line with "insertions" and "deletions"
@@ -227,8 +237,7 @@ export async function getLocalChanges(projectDir: string): Promise<DiffNumStats[
     return [];
   }
 
-  const cmd = `git diff --numstat`;
-  const resultList = execCmd(cmd, projectDir, true);
+  const resultList = await runGit(['diff', '--numstat'], projectDir);
 
   if (resultList?.length) {
     // just look for the line with "insertions" and "deletions"

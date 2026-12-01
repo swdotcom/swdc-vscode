@@ -1,17 +1,6 @@
-import {
-  getItem,
-  getOsUsername,
-  getHostname,
-  setItem,
-  getPluginUuid,
-  getAuthCallbackState,
-  setAuthCallbackState,
-} from '../Util';
-import {isResponseOk, appPost} from '../http/HttpClient';
+import {getItem} from '../Util';
 import { authentication } from 'vscode';
 import { AUTH_TYPE, getAuthInstance } from '../auth/AuthProvider';
-
-let creatingAnonUser = false;
 
 export async function authLogin() {
   const session = await authentication.getSession(AUTH_TYPE, [], { createIfNone: true });
@@ -22,41 +11,4 @@ export async function authLogin() {
       await authentication.getSession(AUTH_TYPE, [], { createIfNone: true });
     }
   }
-}
-
-/**
- * create an anonymous user based on github email or mac addr
- */
-export async function createAnonymousUser() {
-  if (creatingAnonUser) {
-    return;
-  }
-  const jwt = getItem('jwt');
-  // check one more time before creating the anon user
-  if (!jwt) {
-    creatingAnonUser = true;
-    // this should not be undefined if its an account reset
-    let plugin_uuid = getPluginUuid();
-    let auth_callback_state = getAuthCallbackState();
-    const username = getOsUsername();
-    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const hostname = getHostname();
-
-    const resp = await appPost('/api/v1/anonymous_user', {
-      timezone,
-      username,
-      plugin_uuid,
-      hostname,
-      auth_callback_state,
-    });
-    if (isResponseOk(resp) && resp.data) {
-
-      setItem('jwt', resp.data.plugin_jwt);
-      if (!resp.data.registered) {
-        setItem('name', null);
-      }
-      setAuthCallbackState('');
-    }
-  }
-  creatingAnonUser = false;
 }

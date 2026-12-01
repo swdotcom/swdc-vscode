@@ -1,4 +1,8 @@
-export async function getAuthenticationErrorHtml() {
+export async function getSignedOutWelcomeHtml() {
+  return getAuthenticationErrorHtml(true);
+}
+
+export async function getAuthenticationErrorHtml(signedOut = false) {
   return `<!DOCTYPE html>
       <html lang="en">
       <head>
@@ -93,17 +97,17 @@ export async function getAuthenticationErrorHtml() {
       </head>
       <body>
         <div class="wrapper">
-          <h4 class="header">Oops! Something went wrong.</h4>
+          <h4 class="header">${signedOut ? 'Welcome to Code Time' : 'Oops! Something went wrong.'}</h4>
           <div class="dialog">
             <p class="body-text">
-              We couldn't verify your session. Please try logging in again.
+              ${signedOut ? 'Sign up or sign in to start tracking your coding time and seeing your metrics.' : "We couldn't verify your session. Please try logging in again."}
             </p>
-            <p>
+            ${signedOut ? '' : `<p>
               Keep an eye on our <a href="https://status.antenna.dev/">status page</a> or reach out to us at <a href="mailto:support@antenna.dev">support@antenna.dev</a> if you need help.
-            </p>
+            </p>`}
           </div>
           <div style="margin-bottom: 10px;">
-            <button class="btn-primary" onclick="onCmdClick('login')">Login</button>
+            <button class="btn-primary" onclick="onCmdClick('login')">${signedOut ? 'Sign up / Sign in' : 'Login'}</button>
           </div>
         </div>
       </body>

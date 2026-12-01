@@ -13,6 +13,7 @@ import {initializeWebsockets} from './websockets';
 import {SummaryManager} from './managers/SummaryManager';
 import { updateFlowModeStatus } from './managers/FlowManager';
 import { AuthProvider } from './auth/AuthProvider';
+import { TrackerManager } from './managers/TrackerManager';
 
 let currentUser: any | null = null;
 let authProvider: AuthProvider | null = null;
@@ -61,6 +62,7 @@ export async function getUser(token_override: any = '') {
 export async function authenticationCompleteHandler(user: any, override_jwt: any = '') {
   setAuthCallbackState(null);
   if (user?.registered === 1) {
+    TrackerManager.getInstance().startGitTrackingSession();
     currentUser = user;
     // new user
     if (override_jwt) {
