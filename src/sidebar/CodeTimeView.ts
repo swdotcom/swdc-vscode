@@ -13,7 +13,6 @@ import {
 import { appGet, getResponseStatus, isResponseOk } from '../http/HttpClient';
 import { getAuthenticationErrorHtml } from '../local/invalidSessionError';
 import { getBooleanItem, getItem } from '../Util';
-import { createAnonymousUser } from '../menu/AccountManager';
 import { isStatusBarTextVisible } from '../managers/StatusBarManager';
 import { getDashboardErrorHtml } from '../local/dashboardError';
 import { getOfflineHtml } from '../local/offline';
@@ -78,11 +77,7 @@ export class CodeTimeView implements Disposable, WebviewViewProvider {
       }
     });
     if (!getItem('jwt')) {
-      // the sidebar can sometimes try to render before we've created an anon user, create that first
-      await createAnonymousUser();
-      setTimeout(() => {
-        commands.executeCommand('codetime.refreshCodeTimeView');
-      }, 2000);
+      this._webview.webview.html = await getAuthenticationErrorHtml();
     } else {
       this._webview.webview.html = await this.getHtml();
     }

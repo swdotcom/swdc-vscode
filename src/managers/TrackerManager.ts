@@ -464,6 +464,7 @@ export class TrackerManager {
   }
 
   trackerReadyWithJwt(): boolean {
-    return this.trackerReady && !!getItem('jwt')?.trim();
+    // only signed-in users are tracked; anonymous JWTs from older versions have no name
+    return this.trackerReady && !!getItem('jwt')?.trim() && !!getItem('name');
   }
 }

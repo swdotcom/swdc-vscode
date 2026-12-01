@@ -2,7 +2,7 @@ import {commands, Disposable, window, ExtensionContext, authentication} from 'vs
 import {launchWebUrl, displayReadme, setItem, showInformationMessage} from './Util';
 import {KpmManager} from './managers/KpmManager';
 import {KpmItem} from './model/models';
-import {createAnonymousUser, authLogin} from './menu/AccountManager';
+import {authLogin} from './menu/AccountManager';
 import {app_url, vscode_issues_url} from './Constants';
 import {enableFlow, pauseFlow} from './managers/FlowManager';
 import {refreshDashboard, showDashboard} from './managers/WebViewManager';
@@ -232,11 +232,8 @@ export function createCommands(
     commands.registerCommand('codetime.logout', async () => {
       const user = await getCachedUser()
       if (user?.registered) {
-        // clear the storage and recreate an anon user
+        // clear the storage so tracking stops until the user signs in again
         storageManager.clearStorage();
-
-        // reset the user session
-        await createAnonymousUser();
 
         // update the login status
         showInformationMessage(`Successfully logged out of your Code Time account`);
