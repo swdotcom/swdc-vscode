@@ -91,7 +91,7 @@ export async function activate(ctx: ExtensionContext) {
     }
   }
 
-  intializePlugin(ctx);
+  await intializePlugin(ctx);
 }
 
 export async function intializePlugin(ctx: ExtensionContext) {

@@ -8,7 +8,7 @@ const {execFileSync, execSync} = require('node:child_process');
 const ts = require('typescript');
 
 // Run the actual tracker and Git helpers against isolated repositories without a VS Code host.
-function fixture(t) {
+async function fixture(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'codetime-git-'));
   t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
   const git = (...args) => execFileSync('git', args, {cwd: directory, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
@@ -42,12 +42,6 @@ function fixture(t) {
     '../Constants': {app_url: 'https://example.test'},
     '../Util': util,
     '../cache/CacheManager': {CacheManager: {getInstance: () => ({get: () => undefined, set() {}})}},
-    '../managers/ExecManager': {execCmd: (cmd, cwd, lines) => {
-      try {
-        const output = execSync(cmd, {cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
-        return output ? (lines ? output.split('\n') : output) : (lines ? [] : null);
-      } catch { return lines ? [] : null; }
-    }},
     '../model/models': {DiffNumStats: class {}},
     '../repo/KpmRepoManager': {getResourceInfo: async () => null},
     '../DataController': {getUserPreferences: async () => ({})},
@@ -63,6 +57,8 @@ function fixture(t) {
     const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
     const code = ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020}}).outputText;
     vm.runInNewContext(code, {exports, require(name) {
+      if (name === 'child_process') return require('node:child_process');
+      if (name === './GitCommand') return load('src/repo/GitCommand.ts');
       if (name === '../repo/GitUtil') return load('src/repo/GitUtil.ts');
       if (name in mocks) return mocks[name];
       throw new Error(`Unexpected dependency: ${name}`);
@@ -72,8 +68,10 @@ function fixture(t) {
   const tracker = load('src/managers/TrackerManager.ts').TrackerManager.getInstance();
   tracker.trackerReady = true;
   tracker.startGitTrackingSession();
-  const signIn = () => {
+  await Promise.all(tracker.gitTrackingBaselines.values());
+  const signIn = async () => {
     tracker.startGitTrackingSession();
+    await Promise.all(tracker.gitTrackingBaselines.values());
     values.set('jwt', 'test-jwt');
     values.set('name', 'test@example.test');
   };
@@ -85,33 +83,33 @@ function fixture(t) {
 }
 
 test('signed-out remote updates advance the checkpoint without sending events', async t => {
-  const f = fixture(t);
+  const f = await fixture(t);
   f.checkpoints.set(path.join(f.directory, '.git/refs/remotes/origin/main'), {latestTrackedCommit: f.seed});
   const signedOut = f.commit();
   await f.remoteEvent();
   assert.equal(f.checkpoints.get(path.join(f.directory, '.git/refs/remotes/origin/main')).latestTrackedCommit, signedOut);
   assert.equal(f.events.length, 0);
-  f.signIn();
+  await f.signIn();
   const signedIn = f.commit();
   await f.remoteEvent();
   assert.deepEqual(f.events.map(event => event.commit_id), [signedIn]);
 });
 
 test('a later push excludes signed-out local commits even without remote events or a checkpoint', async t => {
-  const f = fixture(t);
+  const f = await fixture(t);
   f.commit();
   f.commit();
-  f.signIn();
+  await f.signIn();
   const signedIn = f.commit();
   await f.remoteEvent();
   assert.deepEqual(f.events.map(event => event.commit_id), [signedIn]);
 });
 
 test('new remote branches exclude pre-sign-in history and unrelated HEAD commits', async t => {
-  const f = fixture(t);
+  const f = await fixture(t);
   f.git('checkout', '-b', 'feature');
   f.commit();
-  f.signIn();
+  await f.signIn();
   const signedIn = f.commit();
   f.git('update-ref', 'refs/remotes/origin/feature', signedIn);
   f.git('checkout', 'main');
@@ -121,40 +119,64 @@ test('new remote branches exclude pre-sign-in history and unrelated HEAD commits
 });
 
 test('signing in again resets the baseline despite an existing checkpoint', async t => {
-  const f = fixture(t);
-  f.signIn();
+  const f = await fixture(t);
+  await f.signIn();
   const first = f.commit();
   await f.remoteEvent();
   f.values.clear();
   f.commit(); // No remote update while signed out.
-  f.signIn();
+  await f.signIn();
   const second = f.commit();
   await f.remoteEvent();
   assert.deepEqual(f.events.map(event => event.commit_id), [first, second]);
 });
 
 test('in-flight Git events are dropped after logout or a new authentication session', async t => {
-  const f = fixture(t);
-  f.signIn();
+  const f = await fixture(t);
+  await f.signIn();
   let release;
   f.tracker.getRepoParams = () => new Promise(resolve => {release = resolve;});
   const send = f.tracker.sendGitEvent('branch_commit', {project_directory: f.directory}, {});
   await new Promise(setImmediate);
   f.values.clear();
-  f.signIn();
+  await f.signIn();
   release({});
   await send;
   assert.equal(f.events.length, 0);
 });
 
 test('an unknown repository establishes a baseline without backfilling history', async t => {
-  const f = fixture(t);
-  f.signIn();
+  const f = await fixture(t);
+  await f.signIn();
   f.tracker.gitTrackingBaselines.clear();
   f.commit();
   await f.remoteEvent();
   assert.equal(f.events.length, 0);
+  await Promise.all(f.tracker.gitTrackingBaselines.values());
   const next = f.commit();
   await f.remoteEvent();
   assert.deepEqual(f.events.map(event => event.commit_id), [next]);
+});
+
+test('an incomplete Git baseline skips tracking rather than backfilling history', async t => {
+  const f = await fixture(t);
+  await f.signIn();
+  f.tracker.gitTrackingBaselines.set(f.directory, Promise.resolve(null));
+  f.commit();
+  await f.remoteEvent();
+  assert.equal(f.events.length, 0);
+  assert.equal(f.checkpoints.size, 0);
+});
+
+test('editor events waiting on Git metadata are dropped if the user signs out', async t => {
+  const f = await fixture(t);
+  await f.signIn();
+  let release;
+  f.tracker.getRepoParams = () => new Promise(resolve => {release = resolve;});
+  const send = f.tracker.trackEditorAction('editor', 'focus');
+  await new Promise(setImmediate);
+  f.values.clear();
+  release({});
+  await send;
+  assert.equal(f.events.length, 0);
 });
