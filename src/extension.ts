@@ -108,7 +108,8 @@ export async function intializePlugin(ctx: ExtensionContext) {
   await tracker.init();
 
   // initialize user and preferences
-  if (!user) user = await getUser();
+  // skip the lookup when signed out so the sign-in prompt doesn't block setup
+  if (!user && getItem('jwt')) user = await getUser();
 
   // show the sidebar if this is the 1st
   if (!getBooleanItem('vscode_CtInit')) {
