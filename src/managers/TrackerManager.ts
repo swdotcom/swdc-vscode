@@ -1,4 +1,7 @@
 import swdcTracker from 'swdc-tracker';
+import {getSoftwareDir as getTrackerSoftwareDir} from 'swdc-tracker/dist/utils/file';
+import {promises as fs} from 'fs';
+import {join} from 'path';
 import { app_url } from '../Constants';
 import { version } from 'vscode';
 import {
@@ -67,12 +70,21 @@ export class TrackerManager {
 
   public async init() {
     this.startGitTrackingSession();
-    // initialize tracker with swdc api host, namespace, and appId
-    const result = await swdcTracker.initialize(app_url, 'CodeTime', 'swdc-vscode');
-    if (result.status === 200) {
-      this.trackerReady = true;
-    } else {
-      logIt(`swdc-tracker failed to initialize - ${JSON.stringify(result)}`)
+    try {
+      // The SDK recursively initializes a missing hash cache. Create it asynchronously first.
+      const directory = getTrackerSoftwareDir(false);
+      await fs.mkdir(directory, {recursive: true});
+      try {
+        await fs.writeFile(join(directory, 'hashed_values.json'), '{}', {flag: 'wx'});
+      } catch (error: any) {
+        if (error.code !== 'EEXIST') throw error;
+      }
+      const result = await swdcTracker.initialize(app_url, 'CodeTime', 'swdc-vscode');
+      this.trackerReady = result.status === 200;
+      if (!this.trackerReady) logIt(`swdc-tracker failed to initialize - ${JSON.stringify(result)}`);
+    } catch (error: any) {
+      this.trackerReady = false;
+      logIt(`Unable to initialize Code Time tracking: ${error.message}`);
     }
   }
 

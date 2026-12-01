@@ -37,8 +37,10 @@ async function fixture(t) {
   };
   const modules = new Map();
   const mocks = {
-    'swdc-tracker': {default: {trackGitEvent: event => events.push(event)}},
+    'swdc-tracker': {default: {initialize: async () => ({status: 200}), trackGitEvent: event => events.push(event)}},
     'vscode': {version: 'test'},
+    'swdc-tracker/dist/utils/file': {getSoftwareDir: () => path.join(directory, 'sdk-cache')},
+    fs, path,
     '../Constants': {app_url: 'https://example.test'},
     '../Util': util,
     '../cache/CacheManager': {CacheManager: {getInstance: () => ({get: () => undefined, set() {}})}},
@@ -179,4 +181,22 @@ test('editor events waiting on Git metadata are dropped if the user signs out', 
   release({});
   await send;
   assert.equal(f.events.length, 0);
+});
+
+test('tracker startup prepares a missing SDK cache without overwriting existing data', async t => {
+  const f = await fixture(t);
+  const cache = path.join(f.directory, 'sdk-cache', 'hashed_values.json');
+  await f.tracker.init();
+  assert.equal(fs.readFileSync(cache, 'utf8'), '{}');
+  fs.writeFileSync(cache, '{"existing": ["preserve-me"]}');
+  await f.tracker.init();
+  assert.equal(fs.readFileSync(cache, 'utf8'), '{"existing": ["preserve-me"]}');
+  assert.equal(f.tracker.trackerReady, true);
+});
+
+test('an unavailable SDK cache disables tracking without rejecting editor startup', async t => {
+  const f = await fixture(t);
+  fs.writeFileSync(path.join(f.directory, 'sdk-cache'), 'not a directory');
+  await assert.doesNotReject(() => f.tracker.init());
+  assert.equal(f.tracker.trackerReady, false);
 });
