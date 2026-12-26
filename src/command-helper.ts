@@ -1,6 +1,5 @@
 import {commands, Disposable, window, ExtensionContext, authentication} from 'vscode';
 import {launchWebUrl, displayReadme, setItem, showInformationMessage} from './Util';
-import {KpmManager} from './managers/KpmManager';
 import {KpmItem} from './model/models';
 import {authLogin} from './menu/AccountManager';
 import {app_url, vscode_issues_url} from './Constants';
@@ -16,15 +15,12 @@ import { AUTH_TYPE, getAuthInstance } from './auth/AuthProvider';
 
 export function createCommands(
   ctx: ExtensionContext,
-  kpmController: KpmManager,
   storageManager: LocalStorageManager
 ): {
   dispose: () => void;
 } {
   let cmds = [];
   ctx.subscriptions.push(getAuthInstance());
-
-  cmds.push(kpmController);
 
   // INITALIZE SIDEBAR WEB VIEW PROVIDER
   const sidebar: CodeTimeView = new CodeTimeView(ctx.extensionUri);
