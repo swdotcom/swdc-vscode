@@ -76,29 +76,6 @@ test('missing remotes do not throw while reading repository metadata', async () 
   assert.equal(await getResourceInfo('/repo'), null);
 });
 
-test('ref deletion races and tracker rejections are handled by the Git watcher', async () => {
-  const logs = [];
-  let missing = true;
-  const {KpmManager} = load('src/managers/KpmManager.ts', {
-    vscode: {},
-    '../DataController': {getUserPreferences: async () => ({})},
-    '../Util': {logIt: message => logs.push(message)},
-    './TrackerManager': {},
-    fs: {promises: {stat: async () => {
-      if (missing) throw Object.assign(new Error('Ref deleted'), {code: 'ENOENT'});
-      return {isFile: () => true};
-    }}},
-  });
-  const tracker = {trackGitRemoteEvent: async () => {throw new Error('Tracking failed');}};
-  const receiver = {tracker};
-  const event = {path: '/repo/.git/refs/remotes/origin/main'};
-  await KpmManager.prototype._onCommitHandler.call(receiver, event);
-  assert.equal(logs.length, 0);
-  missing = false;
-  await KpmManager.prototype._onCommitHandler.call(receiver, event);
-  assert.equal(logs.length, 1);
-});
-
 test('signed-out startup creates no websocket; logout closes it and suppresses retries', () => {
   const values = new Map(), sockets = [], timers = new Map();
   class Socket {

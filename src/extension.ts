@@ -16,7 +16,6 @@ import {
   getBooleanItem
 } from './Util';
 import {createCommands} from './command-helper';
-import {KpmManager} from './managers/KpmManager';
 import {TrackerManager} from './managers/TrackerManager';
 import {initializeWebsockets, disposeWebsocketTimeouts} from './websockets';
 import {
@@ -28,7 +27,6 @@ import {SummaryManager} from './managers/SummaryManager';
 import {SyncManager} from './managers/SyncManger';
 import {ChangeStateManager} from './managers/ChangeStateManager';
 import {initializeFlowModeState} from './managers/FlowManager';
-import { ExtensionManager } from './managers/ExtensionManager';
 import { LocalStorageManager } from './managers/LocalStorageManager';
 import { setEndOfDayNotification } from './notifications/endOfDay';
 import { AUTH_TYPE, AuthProvider } from './auth/AuthProvider';
@@ -39,22 +37,12 @@ let user: any = null;
 
 const tracker: TrackerManager = TrackerManager.getInstance();
 
-//
-// Add the keystroke controller to the ext ctx, which
-// will then listen for text document changes.
-//
-const kpmController: KpmManager = KpmManager.getInstance();
-
 export function deactivate(ctx: ExtensionContext) {
   // store the deactivate event
   tracker.trackEditorAction('editor', 'deactivate');
 
   TrackerManager.getInstance().dispose();
   ChangeStateManager.getInstance().dispose();
-  ExtensionManager.getInstance().dispose();
-
-  // dispose the file watchers
-  kpmController.dispose();
 
   if (isPrimaryWindow()) {
     if (storageManager) storageManager.clearDupStorageKeys();
@@ -70,7 +58,7 @@ export async function activate(ctx: ExtensionContext) {
   initializeAuthProvider(authProvider);
 
   // add the code time commands
-  ctx.subscriptions.push(createCommands(ctx, kpmController, storageManager));
+  ctx.subscriptions.push(createCommands(ctx, storageManager));
   TrackerManager.storageMgr = storageManager;
 
   // session: {id: <String>, accessToken: <String>, account: {label: <String>, id: <Number>}, scopes: [<String>,...]}
@@ -139,9 +127,6 @@ export async function intializePlugin(ctx: ExtensionContext) {
   setTimeout(() => {
     // INIT doc change events
     ChangeStateManager.getInstance();
-
-    // INIT extension manager change listener
-    ExtensionManager.getInstance().initialize();
 
     // INIT session summary sync manager
     SyncManager.getInstance();

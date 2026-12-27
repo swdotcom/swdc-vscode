@@ -274,20 +274,12 @@ export function getSoftwareSessionFile() {
   return getFile('session.json');
 }
 
-export function getGitEventFile() {
-  return getFile('gitEvents.json');
-}
-
 export function getSessionSummaryFile() {
   return getFile('sessionSummary.json');
 }
 
 export function getFlowChangeFile() {
   return getFile('flowChange.json');
-}
-
-export function getExtensionsFile() {
-  return getFile('extensions.json');
 }
 
 export function getSoftwareDir() {
@@ -388,10 +380,6 @@ export function showInformationMessage(message: string) {
 
 export function showWarningMessage(message: string) {
   return window.showWarningMessage(`${message}`);
-}
-
-export function noSpacesProjectDir(projectDir: string): string {
-  return projectDir.replace(/^\s+/g, '');
 }
 
 export function checkRegistrationForReport(showSignup = true) {

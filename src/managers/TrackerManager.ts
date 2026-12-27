@@ -9,39 +9,22 @@ import {
   getItem,
   getPluginId,
   getVersion,
-  getWorkspaceFolders,
-  getGitEventFile,
-  isGitProject,
   getEditorName,
   logIt,
   getFirstWorkspaceFolder
 } from '../Util';
 import { KpmItem } from '../model/models';
 import { getResourceInfo } from '../repo/KpmRepoManager';
-import {
-  getDefaultBranchFromRemoteBranch,
-  getGitTrackingBaseline,
-  getRepoIdentifierInfo,
-  getLocalChanges,
-  getLatestCommitForBranch,
-  getChangesForCommit,
-  authors,
-  getCommitsForAuthors,
-  getInfoForCommit,
-  commitAlreadyOnRemote,
-  isMergeCommit,
-} from '../repo/GitUtil';
-import { getFileDataAsJson, getJsonItem, setJsonItem, storeJsonData } from './FileManager';
+import { getRepoIdentifierInfo } from '../repo/GitUtil';
 import { DocChangeInfo, ProjectChangeInfo } from '@swdotcom/editor-flow';
 import { LocalStorageManager } from './LocalStorageManager';
-import { getUserPreferences } from '../DataController';
 
 export class TrackerManager {
   private static instance: TrackerManager;
 
   private trackerReady: boolean = false;
   private pluginParams: any = this.getPluginParams();
-  private gitTrackingBaselines: Map<string, Promise<string[] | null>> = new Map();
+  private trackingSessionId: number = 0;
   private eventVersions: Map<string, number> = new Map();
   public static storageMgr: LocalStorageManager | undefined = undefined;
 
@@ -59,17 +42,13 @@ export class TrackerManager {
     swdcTracker.dispose();
   }
 
-  // Reset at startup and sign-in so earlier history cannot be backfilled into this session.
-  public startGitTrackingSession() {
-    this.gitTrackingBaselines = new Map();
-    for (const folder of getWorkspaceFolders()) {
-      const projectDir = folder.uri.fsPath;
-      this.gitTrackingBaselines.set(projectDir, getGitTrackingBaseline(projectDir));
-    }
+  // Advance at startup and sign-in so in-flight events from a prior auth session are dropped.
+  public startTrackingSession() {
+    this.trackingSessionId += 1;
   }
 
   public async init() {
-    this.startGitTrackingSession();
+    this.startTrackingSession();
     try {
       // The SDK recursively initializes a missing hash cache. Create it asynchronously first.
       const directory = getTrackerSoftwareDir(false);
@@ -93,7 +72,7 @@ export class TrackerManager {
       return;
     }
 
-    const session = this.gitTrackingBaselines;
+    const session = this.trackingSessionId;
     // extract the project info from the keystroke stats
     const projectInfo = {
       project_directory: projectChangeInfo.project_directory,
@@ -150,7 +129,7 @@ export class TrackerManager {
         ...repoParams,
       };
 
-      if (!this.trackerReadyWithJwt() || this.gitTrackingBaselines !== session) return;
+      if (!this.trackerReadyWithJwt() || this.trackingSessionId !== session) return;
       swdcTracker.trackCodeTimeEvent(codetime_event);
     }
   }
@@ -183,147 +162,16 @@ export class TrackerManager {
     swdcTracker.trackUIInteraction(ui_event);
   }
 
-  public async trackGitLocalEvent(gitEventName: string, branch?: string, commit?: string, folder?: any) {
-    if (!this.trackerReadyWithJwt()) {
-      return;
-    }
-    const projectParams = this.getProjectParams(folder);
-    if (gitEventName === 'uncommitted_change') {
-      await this.trackUncommittedChangeGitEvent(projectParams);
-    } else if (gitEventName === 'local_commit' && branch) {
-      await this.trackLocalCommitGitEvent(projectParams, branch, commit);
-    } else {
-      return;
-    }
-  }
-
-  public async trackGitRemoteEvent(fileEvent: any, folder: any) {
-    const projectParams = this.getProjectParams(folder);
-    const remoteBranch = fileEvent.path.split('.git/')[1];
-    const baselines = this.gitTrackingBaselines;
-    if (!this.trackerReadyWithJwt() || !baselines.has(projectParams.project_directory)) {
-      // Advance the checkpoint without sending events while signed out or on first observation.
-      const commit = await getLatestCommitForBranch(projectParams.project_directory, remoteBranch);
-      if (this.gitTrackingBaselines !== baselines) return;
-      if (commit) this.setLatestTrackedCommit(fileEvent.path, commit);
-      if (!this.gitTrackingBaselines.has(projectParams.project_directory)) {
-        this.gitTrackingBaselines.set(projectParams.project_directory, getGitTrackingBaseline(projectParams.project_directory));
-      }
-      return;
-    }
-
-    await this.trackBranchCommitGitEvent(projectParams, remoteBranch, fileEvent.path);
-  }
-
-  public async trackGitDeleteEvent(event: any) {
-    this.removeBranchFromTrackingHistory(event.path);
-  }
-
-  private async trackUncommittedChangeGitEvent(projectParams: any) {
-    const session = this.gitTrackingBaselines;
-    const uncommittedChanges = await this.getUncommittedChangesParams(projectParams.project_directory);
-
-    if (this.gitTrackingBaselines !== session) return;
-    await this.sendGitEvent('uncommitted_change', projectParams, uncommittedChanges);
-  }
-
-  private async trackLocalCommitGitEvent(projectParams: any, branch: string, commit?: string) {
-    const session = this.gitTrackingBaselines;
-    if (!commit) {
-      commit = await getLatestCommitForBranch(projectParams.project_directory, branch);
-    }
-    if (await commitAlreadyOnRemote(projectParams.project_directory, commit)) {
-      return;
-    }
-    if (await isMergeCommit(projectParams.project_directory, commit)) {
-      return;
-    }
-    const commitInfo = await getInfoForCommit(projectParams.project_directory, commit);
-    const file_changes = await getChangesForCommit(projectParams.project_directory, commit);
-    const eventData = { commit_id: commit, git_event_timestamp: commitInfo.authoredTimestamp, file_changes };
-
-    if (this.gitTrackingBaselines !== session) return;
-    await this.sendGitEvent('local_commit', projectParams, eventData);
-  }
-
-  private async trackBranchCommitGitEvent(projectParams: any, remoteBranch: string, event_path: string) {
-    const baselinePromise = this.gitTrackingBaselines.get(projectParams.project_directory)!;
-    const baseline = await baselinePromise;
-    if (!baseline || !this.trackerReadyWithJwt() || this.gitTrackingBaselines.get(projectParams.project_directory) !== baselinePromise) return;
-    const latestCommit = await getLatestCommitForBranch(projectParams.project_directory, remoteBranch);
-    if (!latestCommit) return;
-    const defaultBranch = await getDefaultBranchFromRemoteBranch(projectParams.project_directory, remoteBranch);
-    const gitAuthors = await authors(projectParams.project_directory);
-    let lastTrackedRef = this.getLatestTrackedCommit(event_path);
-    let gitEventName;
-
-    if (remoteBranch === defaultBranch) {
-      gitEventName = 'default_branch_commit';
-    } else {
-      gitEventName = 'branch_commit';
-      // If we have not tracked this branch before, then pull all commits
-      // based on the default branch being the parent. This may not be true
-      // but it will prevent us from pulling the entire commit history of
-      // the author.
-      if (lastTrackedRef === '') {
-        lastTrackedRef = defaultBranch;
-      }
-    }
-
-    const commits = await getCommitsForAuthors(
-      projectParams.project_directory,
-      latestCommit,
-      lastTrackedRef,
-      gitAuthors,
-      baseline
-    );
-
-    for (const commit of commits) {
-      const file_changes = await getChangesForCommit(projectParams.project_directory, commit.commit);
-      const eventData = { commit_id: commit.commit, git_event_timestamp: commit.authoredTimestamp, file_changes };
-
-      if (!this.trackerReadyWithJwt() || this.gitTrackingBaselines.get(projectParams.project_directory) !== baselinePromise) return;
-      await this.sendGitEvent(gitEventName, projectParams, eventData);
-    }
-
-    if (!this.trackerReadyWithJwt() || this.gitTrackingBaselines.get(projectParams.project_directory) !== baselinePromise) return;
-    // Advance even when every commit was excluded by the session baseline or author filter.
-    this.setLatestTrackedCommit(event_path, latestCommit);
-  }
-
-  private async sendGitEvent(gitEventName: string, projectParams: any, eventData?: any) {
-    if (!this.trackerReadyWithJwt()) return;
-    const baselines = this.gitTrackingBaselines;
-    const preferences: any = await getUserPreferences();
-    if (preferences?.disableGitData) return;
-
-    const repoParams = await this.getRepoParams(projectParams.project_directory);
-    const gitEvent = {
-      git_event_type: gitEventName,
-      ...eventData,
-      ...this.pluginParams,
-      ...this.getJwtParams(),
-      ...projectParams,
-      ...repoParams,
-    };
-    // Authentication may change while preferences or repository data are being fetched.
-    if (!this.trackerReadyWithJwt() || this.gitTrackingBaselines !== baselines) return;
-    swdcTracker.trackGitEvent(gitEvent);
-  }
-
   public async trackEditorAction(entity: string, type: string, event?: any) {
     if (!this.trackerReadyWithJwt()) {
       return;
     }
 
-    const session = this.gitTrackingBaselines;
+    const session = this.trackingSessionId;
     const projectParams = this.getProjectParams(getFirstWorkspaceFolder());
 
     if (type == 'save') {
       if (this.eventVersionIsTheSame(event)) return;
-      if (isGitProject(projectParams.project_directory)) {
-        this.trackGitLocalEvent('uncommitted_change', event);
-      }
     }
 
     const repoParams = await this.getRepoParams(projectParams.project_directory);
@@ -338,23 +186,8 @@ export class TrackerManager {
       ...repoParams,
     };
     // send the event
-    if (!this.trackerReadyWithJwt() || this.gitTrackingBaselines !== session) return;
+    if (!this.trackerReadyWithJwt() || this.trackingSessionId !== session) return;
     swdcTracker.trackEditorAction(editor_event);
-  }
-
-  // action: installed | uninstalled | enabled | disabled
-  public async trackVSCodeExtension(eventData: any) {
-    if (!this.trackerReadyWithJwt()) {
-      return;
-    }
-
-    const vscode_extension_event = {
-      ...eventData,
-      ...this.pluginParams,
-      ...this.getJwtParams(),
-    }
-
-    swdcTracker.trackVSCodeExtension(vscode_extension_event)
   }
 
   // Static attributes
@@ -411,12 +244,6 @@ export class TrackerManager {
     };
   }
 
-  async getUncommittedChangesParams(projectRootPath: string) {
-    const stats = await getLocalChanges(projectRootPath);
-
-    return { file_changes: stats };
-  }
-
   eventVersionIsTheSame(event: any) {
     const isSame = this.eventVersions.get(event.fileName) == event.version;
     if (isSame) {
@@ -466,32 +293,6 @@ export class TrackerManager {
       line_count: textDoc.lineCount || 0,
       character_count,
     };
-  }
-
-  setLatestTrackedCommit(dotGitFilePath: string, commit: string) {
-    // dotGitFilePath: /Users/somebody/code/repo_name/.git/refs/remotes/origin/main
-    setJsonItem(getGitEventFile(), dotGitFilePath, { latestTrackedCommit: commit });
-  }
-
-  getLatestTrackedCommit(dotGitFilePath: string): string {
-    // dotGitFilePath: /Users/somebody/code/repo_name/.git/refs/remotes/origin/main
-    const data = getJsonItem(getGitEventFile(), dotGitFilePath, null);
-    if (data) {
-      try {
-        const jsonData = JSON.parse(data)
-        return jsonData.latestTrackedCommit || '';
-      } catch (e) {
-        // ignore
-      }
-    }
-    return '';
-  }
-
-  removeBranchFromTrackingHistory(dotGitFilePath: string) {
-    let data = getFileDataAsJson(getGitEventFile()) || {};
-
-    delete data[dotGitFilePath];
-    storeJsonData(getGitEventFile(), data);
   }
 
   isDupCodeTimeEvent(startDate: string, endDate: string) {
